@@ -8,34 +8,83 @@ import (
 	"time"
 )
 
-func Test基本的なリクエストを受け取ってレスポンスを返せる(t *testing.T) {
-	ln, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatalf("Failed to make listener: %v", err)
-		return
-	}
-	defer ln.Close()
-	go acceptConnection(ln)
+func Testルーターに登録されたパスとメソッドを指定すると200が返ってくる(t *testing.T) {
+	registerHandler("GET", "/", rootHandler)
 
-	conn, err := net.Dial(ln.Addr().Network(), ln.Addr().String())
+	listener, err := net.Listen("tcp", ":8080")
 	if err != nil {
-		t.Fatalf("Failed to make connection: %v", err)
-		return
+		t.Fatalf("Failed to start listener: %v", err)
 	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	defer listener.Close()
+
+	go acceptConnection(listener)
+
+	conn, err := net.Dial("tcp", "localhost:8080")
+	if err != nil {
+		t.Fatalf("Failed to make connection: %v", conn)
+	}
+	conn.SetDeadline(time.Now().Add(time.Second * 5))
 
 	conn.Write([]byte("GET / HTTP/1.1\r\n\r\n"))
-
-	response, err := io.ReadAll(conn)
+	res, err := io.ReadAll(conn)
 	if err != nil {
-		t.Fatalf("Reading response: %v", err)
+		t.Fatalf("Falied to read response: %v", err)
 	}
+	if !strings.Contains(string(res), "200") {
+		t.Fatalf("status code is incorrect")
+	}
+}
 
-	statusOK := strings.Contains(string(response), "200 OK")
-	bodyOK := strings.Contains(string(response), "hello world")
-	if !statusOK || !bodyOK {
-		t.Error("error in status or response body")
-		return
+func Testルーターに登録されていないパスを指定すると404が帰ってくる(t *testing.T) {
+	registerHandler("GET", "/", rootHandler)
+
+	listener, err := net.Listen("tcp", ":8080")
+	if err != nil {
+		t.Fatalf("Failed to start listener: %v", err)
+	}
+	defer listener.Close()
+
+	go acceptConnection(listener)
+
+	conn, err := net.Dial("tcp", "localhost:8080")
+	if err != nil {
+		t.Fatalf("Failed to make connection: %v", conn)
+	}
+	conn.SetDeadline(time.Now().Add(time.Second * 5))
+
+	conn.Write([]byte("GET /foo HTTP/1.1\r\n\r\n"))
+	res, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("Falied to read response: %v", err)
+	}
+	if !strings.Contains(string(res), "404") {
+		t.Fatalf("status code is incorrect")
+	}
+}
+
+func Testルーターに登録されたパスを指定し登録されていないメソッドを指定すると405とAllowヘッダが返ってくる(t *testing.T) {
+	registerHandler("GET", "/", rootHandler)
+
+	listener, err := net.Listen("tcp", ":8080")
+	if err != nil {
+		t.Fatalf("Failed to start listener: %v", err)
+	}
+	defer listener.Close()
+
+	go acceptConnection(listener)
+
+	conn, err := net.Dial("tcp", "localhost:8080")
+	if err != nil {
+		t.Fatalf("Failed to make connection: %v", conn)
+	}
+	conn.SetDeadline(time.Now().Add(time.Second * 5))
+
+	conn.Write([]byte("POST / HTTP/1.1\r\n\r\n"))
+	res, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("Falied to read response: %v", err)
+	}
+	if !strings.Contains(string(res), "405") || !strings.Contains(string(res), "Allow") {
+		t.Fatalf("status code or header is incorrect")
 	}
 }
