@@ -4,11 +4,16 @@ import (
 	"bufio"
 	"fmt"
 	"log"
+	"maps"
 	"net"
+	"slices"
 	"strings"
 )
 
 func main() {
+
+	registerHandler("GET", "/", rootHandler)
+
 	listener, err := net.Listen("tcp", ":8080")
 	if err != nil {
 		log.Fatalf("Failed to start listener: %v", err)
@@ -22,6 +27,7 @@ func main() {
 	}
 }
 
+// It starts acceptance of connections.
 func acceptConnection(ln net.Listener) {
 	conn, err := ln.Accept()
 	if err != nil {
@@ -35,27 +41,42 @@ func handleConnection(conn net.Conn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 
+	req, err := parseRequest(reader)
+	if err != nil {
+		fmt.Printf("Parsing request: %v", err)
+		return
+	}
+
+	res := router(req)
+
+	writeResponse(conn, res)
+}
+
+func writeResponse(conn net.Conn, res *Response) {
+	writer := bufio.NewWriter(conn)
+	writer.WriteString(res.ToHTTP())
+	writer.Flush()
+}
+
+func parseRequest(reader *bufio.Reader) (*Request, error) {
 	first, err := reader.ReadString('\n')
 	if err != nil {
-		log.Printf("Request line error: %v\n", err)
-		return
+		return nil, err
 	}
 
 	trimmed := strings.TrimSuffix(first, "\r\n")
 	words := strings.Split(trimmed, " ")
 	if len(words) != 3 {
-		log.Println("Wrong request path")
-		return
+		return nil, fmt.Errorf("wrong request path")
 	}
 
 	method, path, version := words[0], words[1], words[2]
-	fmt.Println("Method: " + method + " Path: " + path + " Version: " + version)
 
+	headers := make(map[string]string)
 	for {
 		header, err := reader.ReadString('\n')
 		if err != nil {
-			log.Printf("Request line error: %v\n", err)
-			return
+			return nil, err
 		}
 
 		trimmed := strings.TrimSuffix(header, "\r\n")
@@ -64,16 +85,93 @@ func handleConnection(conn net.Conn) {
 		}
 		words := strings.SplitN(trimmed, ":", 2)
 		if len(words) != 2 {
-			log.Println("Invalid header")
-			return
+			return nil, fmt.Errorf("Wrong header")
 		}
 		key, value := words[0], strings.TrimSpace(words[1])
-		fmt.Println(key + ": " + value)
+		headers[strings.ToLower(key)] = value // normalizing key
 	}
 
-	writer := bufio.NewWriter(conn)
-	message := "hello world\n"
-	response := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Length: %v\r\n\r\n%s", len(message), message)
-	writer.WriteString(response)
-	writer.Flush()
+	return &Request{
+		method,
+		path,
+		version,
+		headers,
+	}, nil
 }
+
+type RequestHandler func(req *Request) *Response
+
+func rootHandler(req *Request) *Response {
+	return &Response{
+		StatusCode: 200,
+		Body:       "Hello World!",
+	}
+}
+
+func router(req *Request) *Response {
+	if route[req.Path] == nil {
+		return &Response{
+			StatusCode: 404,
+		}
+	}
+	if route[req.Path][req.Method] == nil {
+		methods := slices.Collect(maps.Keys(route[req.Path]))
+		res := NewResponse()
+		res.StatusCode = 405
+		res.Headers["Allow"] = strings.Join(methods, ", ")
+		return res
+	}
+	return route[req.Path][req.Method](req)
+}
+
+func registerHandler(method string, path string, handler RequestHandler) {
+	if route[path] != nil {
+		route[path][method] = handler
+		return
+	}
+	route[path] = make(map[string]RequestHandler)
+	route[path][method] = handler
+}
+
+func (res *Response) ToHTTP() string {
+	if len(res.Headers) == 0 {
+		return fmt.Sprintf("HTTP/1.1 %v %v\r\nContent-Length: %v\r\n\r\n%s", res.StatusCode, statusCodeToMessage[res.StatusCode], len(res.Body), res.Body)
+	}
+	formattedHeaders := formatHeaders(res.Headers)
+	return fmt.Sprintf("HTTP/1.1 %v %v\r\nContent-Length: %v\r\n%s\r\n%s", res.StatusCode, statusCodeToMessage[res.StatusCode], len(res.Body), formattedHeaders, res.Body)
+}
+
+func formatHeaders(headers map[string]string) string {
+	formatted := ""
+	for key, value := range headers {
+		formatted = formatted + key + ": " + value + "\r\n"
+	}
+	return formatted
+}
+
+type Request struct {
+	Method  string
+	Path    string
+	Version string
+	Headers map[string]string
+}
+
+type Response struct {
+	StatusCode int
+	Headers    map[string]string
+	Body       string
+}
+
+func NewResponse() *Response {
+	return &Response{
+		Headers: make(map[string]string),
+	}
+}
+
+var statusCodeToMessage = map[int]string{
+	200: "OK",
+	404: "Not Found",
+	405: "Not Allowed",
+}
+
+var route = make(map[string]map[string]RequestHandler)
