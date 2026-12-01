@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -72,6 +74,7 @@ func parseRequest(reader *bufio.Reader) (*Request, error) {
 
 	method, path, version := words[0], words[1], words[2]
 
+	// get headers
 	headers := make(map[string]string)
 	for {
 		header, err := reader.ReadString('\n')
@@ -87,8 +90,38 @@ func parseRequest(reader *bufio.Reader) (*Request, error) {
 		if len(words) != 2 {
 			return nil, fmt.Errorf("Wrong header")
 		}
+
 		key, value := words[0], strings.TrimSpace(words[1])
-		headers[strings.ToLower(key)] = value // normalizing key
+		if key != strings.TrimSpace(key) || len(key) == 0 {
+			return nil, fmt.Errorf("Invalid key: %v", key)
+		}
+
+		lowered := strings.ToLower(key)
+		if lowered == "content-length" {
+			length, ok := headers["content-length"]
+			if ok && length != value {
+				return nil, fmt.Errorf("Content-Length registered twice")
+			}
+		}
+		headers[lowered] = value
+	}
+
+	// get body
+	length := 0
+	raw, ok := headers["content-length"]
+	if ok {
+		length, err = strconv.Atoi(raw)
+		if err != nil {
+			return nil, fmt.Errorf("Parse Content-Length: %v", err)
+		}
+		if length < 0 || length > 10*1024*1024 {
+			return nil, fmt.Errorf("Content-Length exceeds range: %v", length)
+		}
+	}
+	buf := make([]byte, length)
+	n, err := io.ReadFull(reader, buf)
+	if err != nil {
+		return nil, fmt.Errorf("Supposed to read %v, but read %v: %v", length, n, err)
 	}
 
 	return &Request{
@@ -154,6 +187,7 @@ type Request struct {
 	Path    string
 	Version string
 	Headers map[string]string
+	Body    string
 }
 
 type Response struct {
