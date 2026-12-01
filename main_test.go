@@ -88,3 +88,30 @@ func Testルーターに登録されたパスを指定し登録されていな�
 		t.Fatalf("status code or header is incorrect")
 	}
 }
+
+func TestPOSTリクエストが成功する(t *testing.T) {
+	registerHandler("POST", "/echo", echoHandler)
+
+	listener, err := net.Listen("tcp", ":8080")
+	if err != nil {
+		t.Fatalf("Failed to start listener: %v", err)
+	}
+	defer listener.Close()
+
+	go acceptConnection(listener)
+
+	conn, err := net.Dial("tcp", "localhost:8080")
+	if err != nil {
+		t.Fatalf("Failed to make connection: %v", conn)
+	}
+	conn.SetDeadline(time.Now().Add(time.Second * 5))
+
+	conn.Write([]byte("POST /echo HTTP/1.1\r\nContent-Length: 11\r\n\r\nHello World"))
+	res, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("Falied to read response: %v", err)
+	}
+	if !strings.Contains(string(res), "Hello World") {
+		t.Fatalf("body is incorrect: %v", res)
+	}
+}
