@@ -15,6 +15,7 @@ import (
 func main() {
 
 	registerHandler("GET", "/", rootHandler)
+	registerHandler("POST", "/echo", echoHandler)
 
 	listener, err := net.Listen("tcp", ":8080")
 	if err != nil {
@@ -129,6 +130,7 @@ func parseRequest(reader *bufio.Reader) (*Request, error) {
 		path,
 		version,
 		headers,
+		string(buf),
 	}, nil
 }
 
@@ -138,6 +140,13 @@ func rootHandler(req *Request) *Response {
 	return &Response{
 		StatusCode: 200,
 		Body:       "Hello World!",
+	}
+}
+
+func echoHandler(req *Request) *Response {
+	return &Response{
+		StatusCode: 200,
+		Body:       req.Body,
 	}
 }
 
