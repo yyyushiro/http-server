@@ -43,16 +43,20 @@ func acceptConnection(ln net.Listener) {
 func handleConnection(conn net.Conn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
-
-	req, err := parseRequest(reader)
-	if err != nil {
-		fmt.Printf("Parsing request: %v", err)
-		return
+	for {
+		req, err := parseRequest(reader)
+		if err != nil {
+			fmt.Printf("Parsing request: %v", err)
+			return
+		}
+		res := router(req)
+		writeResponse(conn, res)
+		connection := req.Headers["connection"]
+		if strings.EqualFold(connection, "close") {
+			break
+		}
 	}
 
-	res := router(req)
-
-	writeResponse(conn, res)
 }
 
 func writeResponse(conn net.Conn, res *Response) {
