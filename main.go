@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ func main() {
 
 	registerHandler("GET", "/", rootHandler)
 	registerHandler("POST", "/echo", echoHandler)
+	registerHandler("GET", "/secret", requireBearer(secretHandler))
 
 	listener, err := net.Listen("tcp", ":8080")
 	if err != nil {
@@ -176,6 +178,49 @@ func echoHandler(req *Request) *Response {
 	}
 }
 
+// staticToken is the only token the protected route accepts.
+const staticToken = "secret-token"
+
+func secretHandler(req *Request) *Response {
+	return &Response{
+		StatusCode: 200,
+		Body:       "Secret Area",
+	}
+}
+
+// requireBearer wraps a handler so that it only runs when the request
+// carries "Authorization: Bearer <staticToken>". Otherwise it answers 401.
+// Header names are lowercased by parseRequest, hence "authorization".
+func requireBearer(next RequestHandler) RequestHandler {
+	return func(req *Request) *Response {
+		header, ok := req.Headers["authorization"]
+		if !ok {
+			return unauthorized("Bearer")
+		}
+
+		// RFC 7235: credentials = auth-scheme 1*SP token. The scheme is case-insensitive.
+		scheme, credentials, found := strings.Cut(header, " ")
+		credentials = strings.TrimLeft(credentials, " ")
+		if !found || !strings.EqualFold(scheme, "Bearer") || credentials == "" {
+			return unauthorized(`Bearer error="invalid_token"`)
+		}
+
+		// A plain == stops at the first differing byte, which leaks timing information.
+		if subtle.ConstantTimeCompare([]byte(credentials), []byte(staticToken)) != 1 {
+			return unauthorized(`Bearer error="invalid_token"`)
+		}
+		return next(req)
+	}
+}
+
+// unauthorized builds a 401 response. The connection stays open: the request itself was well-formed.
+func unauthorized(challenge string) *Response {
+	res := NewResponse()
+	res.StatusCode = 401
+	res.Headers["WWW-Authenticate"] = challenge
+	return res
+}
+
 func router(req *Request) *Response {
 	if route[req.Path] == nil {
 		return &Response{
@@ -240,6 +285,7 @@ func NewResponse() *Response {
 var statusCodeToMessage = map[int]string{
 	200: "OK",
 	400: "Bad Request",
+	401: "Unauthorized",
 	404: "Not Found",
 	405: "Method Not Allowed",
 	413: "Content Too Large",
