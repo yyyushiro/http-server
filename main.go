@@ -11,7 +11,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// readTimeout is the time a client has to send one whole request,
+// including the idle wait on a keep-alive connection.
+// It is a var, not a const, so that tests can shorten it.
+var readTimeout = 10 * time.Second
 
 func main() {
 
@@ -45,8 +51,13 @@ func handleConnection(conn net.Conn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 	for {
+		// The deadline is reset for every request, so it bounds one request at a time.
+		if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
+			return
+		}
 		req, err := parseRequest(reader)
 		if err != nil {
+			// A timeout is not a StatusError, so it falls through to the silent close below.
 			var se *StatusError
 			if errors.As(err, &se) {
 				res := NewResponse()
