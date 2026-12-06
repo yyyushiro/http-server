@@ -147,3 +147,31 @@ func Test何も送らない接続は読み取りタイムアウトで閉じら�
 		t.Fatalf("expected no response, got: %q", res)
 	}
 }
+
+func Testトークンなしで保護ルートにアクセスすると401を返す(t *testing.T) {
+	registerHandler("GET", "/secret", requireBearer(secretHandler))
+	conn := newTestConn(t)
+
+	conn.Write([]byte("GET /secret HTTP/1.1\r\nConnection: close\r\n\r\n"))
+	res, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("Failed to read response: %v", err)
+	}
+	if !strings.HasPrefix(string(res), "HTTP/1.1 401") || !strings.Contains(string(res), "WWW-Authenticate: Bearer") {
+		t.Fatalf("expected 401 with WWW-Authenticate, got: %q", res)
+	}
+}
+
+func Test正しいトークンで保護ルートにアクセスすると200を返す(t *testing.T) {
+	registerHandler("GET", "/secret", requireBearer(secretHandler))
+	conn := newTestConn(t)
+
+	conn.Write([]byte("GET /secret HTTP/1.1\r\nAuthorization: Bearer " + staticToken + "\r\nConnection: close\r\n\r\n"))
+	res, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("Failed to read response: %v", err)
+	}
+	if !strings.HasPrefix(string(res), "HTTP/1.1 200") || !strings.Contains(string(res), "Secret Area") {
+		t.Fatalf("expected 200 with the secret body, got: %q", res)
+	}
+}
