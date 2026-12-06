@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -46,7 +47,14 @@ func handleConnection(conn net.Conn) {
 	for {
 		req, err := parseRequest(reader)
 		if err != nil {
-			fmt.Printf("Parsing request: %v", err)
+			var se *StatusError
+			if errors.As(err, &se) {
+				res := NewResponse()
+				res.StatusCode = se.Code
+				res.Headers["Connection"] = "close"
+				writeResponse(conn, res)
+				return
+			}
 			return
 		}
 		res := router(req)
@@ -74,7 +82,7 @@ func parseRequest(reader *bufio.Reader) (*Request, error) {
 	trimmed := strings.TrimSuffix(first, "\r\n")
 	words := strings.Split(trimmed, " ")
 	if len(words) != 3 {
-		return nil, fmt.Errorf("wrong request path")
+		return nil, fmt.Errorf("wrong request path, %w", &StatusError{Code: 400})
 	}
 
 	method, path, version := words[0], words[1], words[2]
@@ -93,19 +101,19 @@ func parseRequest(reader *bufio.Reader) (*Request, error) {
 		}
 		words := strings.SplitN(trimmed, ":", 2)
 		if len(words) != 2 {
-			return nil, fmt.Errorf("Wrong header")
+			return nil, fmt.Errorf("Wrong header, %w", &StatusError{Code: 400})
 		}
 
 		key, value := words[0], strings.TrimSpace(words[1])
 		if key != strings.TrimSpace(key) || len(key) == 0 {
-			return nil, fmt.Errorf("Invalid key: %v", key)
+			return nil, fmt.Errorf("Invalid key: %v, %w", key, &StatusError{Code: 400})
 		}
 
 		lowered := strings.ToLower(key)
 		if lowered == "content-length" {
 			length, ok := headers["content-length"]
 			if ok && length != value {
-				return nil, fmt.Errorf("Content-Length registered twice")
+				return nil, fmt.Errorf("Content-Length registered twice, %w", &StatusError{Code: 400})
 			}
 		}
 		headers[lowered] = value
@@ -117,10 +125,13 @@ func parseRequest(reader *bufio.Reader) (*Request, error) {
 	if ok {
 		length, err = strconv.Atoi(raw)
 		if err != nil {
-			return nil, fmt.Errorf("Parse Content-Length: %v", err)
+			return nil, fmt.Errorf("Parse Content-Length: %w, %w", err, &StatusError{Code: 400}) // 400
 		}
-		if length < 0 || length > 10*1024*1024 {
-			return nil, fmt.Errorf("Content-Length exceeds range: %v", length)
+		if length < 0 {
+			return nil, fmt.Errorf("Content-Length exceeds range: %v, %w", length, &StatusError{Code: 400}) // 400
+		}
+		if length > 10*1024*1024 {
+			return nil, fmt.Errorf("Content-Length exceeds range: %v, %w", length, &StatusError{Code: 413}) // 413
 		}
 	}
 	buf := make([]byte, length)
@@ -217,8 +228,19 @@ func NewResponse() *Response {
 
 var statusCodeToMessage = map[int]string{
 	200: "OK",
+	400: "Bad Request",
 	404: "Not Found",
-	405: "Not Allowed",
+	405: "Method Not Allowed",
+	413: "Content Too Large",
+	431: "Request Header Fields Too Large",
 }
 
 var route = make(map[string]map[string]RequestHandler)
+
+type StatusError struct {
+	Code int
+}
+
+func (s *StatusError) Error() string {
+	return fmt.Sprintf("StatusCode: %v, Message: %v", s.Code, statusCodeToMessage[s.Code])
+}
